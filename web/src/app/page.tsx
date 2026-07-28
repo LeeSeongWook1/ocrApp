@@ -36,6 +36,8 @@ type Receipt = {
   image: string;
 };
 
+type Organization = { id: string; name: string; role: string };
+
 const initialReceipts: Receipt[] = [
   {
     id: "RCP-20260728-0042",
@@ -93,12 +95,20 @@ export default function Home() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [organization, setOrganization] = useState<Organization | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [organizationName, setOrganizationName] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("전체 상태");
   const [view, setView] = useState("영수증 내역");
   const [receipts, setReceipts] = useState(initialReceipts);
   const [fromDate, setFromDate] = useState("2026-07-01");
   const [toDate, setToDate] = useState("2026-07-28");
+  const [showDetailFilter, setShowDetailFilter] = useState(false);
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
   const [exports, setExports] = useState<{ format: string; count: number; at: string }[]>([]);
   const [selected, setSelected] = useState<Receipt | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
@@ -112,6 +122,7 @@ export default function Home() {
     supabase.auth.getUser().then(({ data }) => {
       setUser(data.user);
       setAuthReady(true);
+      if (data.user) void loadWorkspace(data.user);
     });
 
     const {
@@ -119,10 +130,72 @@ export default function Home() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
       setAuthReady(true);
+      if (session?.user) void loadWorkspace(session.user);
     });
 
     return () => subscription.unsubscribe();
+    // Supabase 클라이언트가 바뀔 때만 인증 구독을 다시 연결합니다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase]);
+
+  async function loadWorkspace(currentUser: User) {
+    if (!supabase) return;
+    setWorkspaceReady(false);
+    const { data: memberships } = await supabase
+      .from("organization_members")
+      .select("organization_id, role, organizations(id, name)")
+      .eq("user_id", currentUser.id)
+      .limit(1);
+    const membership = memberships?.[0] as {
+      role: string;
+      organizations: { id: string; name: string } | { id: string; name: string }[] | null;
+    } | undefined;
+    const organizationData = Array.isArray(membership?.organizations)
+      ? membership?.organizations[0]
+      : membership?.organizations;
+
+    if (!organizationData) {
+      setOrganization(null);
+      setReceipts([]);
+      setWorkspaceReady(true);
+      return;
+    }
+
+    setOrganization({ ...organizationData, role: membership?.role ?? "member" });
+    const { data: rows } = await supabase
+      .from("receipts")
+      .select("*")
+      .eq("organization_id", organizationData.id)
+      .is("deleted_at", null)
+      .order("paid_at", { ascending: false });
+    setReceipts(
+      (rows ?? []).map((row) => ({
+        id: row.id,
+        merchant: row.merchant_name,
+        businessNumber: row.business_number ?? "",
+        paidAt: new Date(row.paid_at).toISOString().slice(0, 16).replace("T", " "),
+        owner: currentUser.user_metadata.full_name ?? currentUser.email ?? "",
+        amount: Number(row.total),
+        category: row.category ?? "미분류",
+        status: row.status === "confirmed" ? "확인 완료" : "검토 필요",
+        image: initialReceipts[0].image,
+      })),
+    );
+    setWorkspaceReady(true);
+  }
+
+  const createOrganization = async () => {
+    if (!supabase || !user || !organizationName.trim()) return;
+    setAuthError("");
+    const { error } = await supabase.rpc("create_organization", {
+      organization_name: organizationName.trim(),
+    });
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+    await loadWorkspace(user);
+  };
 
   const signIn = async () => {
     if (!supabase) {
@@ -144,11 +217,15 @@ export default function Home() {
           (status === "전체 상태" || receipt.status === status) &&
           receipt.paidAt.slice(0, 10) >= fromDate &&
           receipt.paidAt.slice(0, 10) <= toDate &&
+          (!ownerFilter || receipt.owner === ownerFilter) &&
+          (!categoryFilter || receipt.category === categoryFilter) &&
+          (!minAmount || receipt.amount >= Number(minAmount)) &&
+          (!maxAmount || receipt.amount <= Number(maxAmount)) &&
           `${receipt.merchant} ${receipt.businessNumber} ${receipt.owner}`
             .toLowerCase()
             .includes(query.toLowerCase()),
       ),
-    [query, status, receipts, fromDate, toDate],
+    [query, status, receipts, fromDate, toDate, ownerFilter, categoryFilter, minAmount, maxAmount],
   );
 
   if (supabase && !authReady) {
@@ -177,6 +254,25 @@ export default function Home() {
             <LogIn size={18} />
             Google 계정으로 로그인
           </button>
+          {authError && <p className="mt-3 text-sm text-red-600">{authError}</p>}
+        </section>
+      </main>
+    );
+  }
+
+  if (!workspaceReady) {
+    return <div className="grid min-h-screen place-items-center bg-[#f5f6f8] text-sm">회사 정보를 불러오는 중…</div>;
+  }
+
+  if (!organization) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#f5f6f8] p-6">
+        <section className="w-full max-w-md rounded-3xl border border-[#e0e5e2] bg-white p-8">
+          <Building2 className="text-[#407358]" />
+          <h1 className="mt-5 text-2xl font-extrabold">회사 만들기</h1>
+          <p className="mt-2 text-sm text-[#6b756e]">영수증을 함께 관리할 회사 또는 팀 이름을 입력하세요.</p>
+          <input value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} placeholder="예: 성욱컴퍼니" className="mt-6 h-12 w-full rounded-xl border border-[#dce2de] px-4 outline-none focus:border-[#43805d]" />
+          <button onClick={createOrganization} className="mt-3 h-12 w-full rounded-xl bg-[#183d28] font-bold text-white">회사 만들고 시작</button>
           {authError && <p className="mt-3 text-sm text-red-600">{authError}</p>}
         </section>
       </main>
@@ -235,6 +331,29 @@ export default function Home() {
     sheet.getRow(1).font = { bold: true };
     const buffer = await workbook.xlsx.writeBuffer();
     download(buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx");
+  };
+
+  const saveReceipt = async (updated: Receipt) => {
+    if (supabase && organization) {
+      const { error } = await supabase
+        .from("receipts")
+        .update({
+          merchant_name: updated.merchant,
+          business_number: updated.businessNumber || null,
+          paid_at: new Date(updated.paidAt.replace(" ", "T")).toISOString(),
+          total: updated.amount,
+          category: updated.category,
+          status: updated.status === "확인 완료" ? "confirmed" : "review",
+        })
+        .eq("id", updated.id)
+        .eq("organization_id", organization.id);
+      if (error) {
+        setAuthError(error.message);
+        return;
+      }
+    }
+    setReceipts((items) => items.map((item) => item.id === updated.id ? updated : item));
+    setSelected(null);
   };
 
   return (
@@ -305,7 +424,7 @@ export default function Home() {
           </div>
           <div className="flex items-center gap-2 rounded-full border border-[#dfe4e1] bg-white py-1.5 pl-2 pr-3 text-sm">
             <Building2 size={16} className="text-[#407358]" />
-            <span className="max-w-32 truncate font-semibold">나일소프트</span>
+            <span className="max-w-32 truncate font-semibold">{organization.name}</span>
             <ChevronDown size={14} />
           </div>
         </header>
@@ -360,7 +479,7 @@ export default function Home() {
                     <option>확인 완료</option>
                     <option>검토 필요</option>
                   </select>
-                  <button className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[#dce2de] px-4 text-sm font-semibold">
+                  <button onClick={() => setShowDetailFilter((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[#dce2de] px-4 text-sm font-semibold">
                     <Filter size={17} />
                     상세 필터
                   </button>
@@ -382,6 +501,21 @@ export default function Home() {
                   </button>
                 </div>
               </div>
+              {showDetailFilter && (
+                <div className="mt-4 grid gap-3 rounded-xl bg-[#f5f7f5] p-4 sm:grid-cols-2 lg:grid-cols-5">
+                  <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)} className="h-10 rounded-lg border border-[#dce2de] bg-white px-3 text-sm">
+                    <option value="">모든 등록자</option>
+                    {[...new Set(receipts.map((r) => r.owner))].map((owner) => <option key={owner}>{owner}</option>)}
+                  </select>
+                  <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="h-10 rounded-lg border border-[#dce2de] bg-white px-3 text-sm">
+                    <option value="">모든 분류</option>
+                    {[...new Set(receipts.map((r) => r.category))].map((category) => <option key={category}>{category}</option>)}
+                  </select>
+                  <input type="number" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} placeholder="최소 금액" className="h-10 rounded-lg border border-[#dce2de] bg-white px-3 text-sm" />
+                  <input type="number" value={maxAmount} onChange={(e) => setMaxAmount(e.target.value)} placeholder="최대 금액" className="h-10 rounded-lg border border-[#dce2de] bg-white px-3 text-sm" />
+                  <button onClick={() => { setOwnerFilter(""); setCategoryFilter(""); setMinAmount(""); setMaxAmount(""); }} className="h-10 rounded-lg border border-[#cfd8d2] bg-white text-sm font-bold">필터 초기화</button>
+                </div>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -469,10 +603,7 @@ export default function Home() {
         <ReceiptDrawer
           receipt={selected}
           onClose={() => setSelected(null)}
-          onSave={(updated) => {
-            setReceipts((items) => items.map((item) => item.id === updated.id ? updated : item));
-            setSelected(null);
-          }}
+          onSave={saveReceipt}
         />
       )}
       {mobileNav && (
