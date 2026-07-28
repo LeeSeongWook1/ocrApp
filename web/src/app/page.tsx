@@ -177,6 +177,23 @@ export default function Home() {
       .eq("organization_id", organizationData.id)
       .is("deleted_at", null)
       .order("paid_at", { ascending: false });
+    const receiptIds = (rows ?? []).map((row) => row.id);
+    const { data: imageRows } = receiptIds.length
+      ? await supabase
+          .from("receipt_images")
+          .select("receipt_id, storage_path")
+          .in("receipt_id", receiptIds)
+          .eq("kind", "original")
+      : { data: [] as { receipt_id: string; storage_path: string }[] };
+    const imageByReceipt = new Map<string, string>();
+    await Promise.all(
+      (imageRows ?? []).map(async (image) => {
+        const { data } = await supabase.storage
+          .from("receipt-images")
+          .createSignedUrl(image.storage_path, 60 * 60);
+        if (data?.signedUrl) imageByReceipt.set(image.receipt_id, data.signedUrl);
+      }),
+    );
     setReceipts(
       (rows ?? []).map((row) => ({
         id: row.id,
@@ -187,7 +204,7 @@ export default function Home() {
         amount: Number(row.total),
         category: row.category ?? "미분류",
         status: row.status === "confirmed" ? "확인 완료" : "검토 필요",
-        image: initialReceipts[0].image,
+        image: imageByReceipt.get(row.id) ?? initialReceipts[0].image,
       })),
     );
     setWorkspaceReady(true);
@@ -735,9 +752,14 @@ function ReceiptDrawer({
             </p>
           </div>
           <div className="flex gap-3">
-            <button className="h-12 flex-1 rounded-xl border border-[#d8dfda] font-bold">
+            <a
+              href={receipt.image}
+              target="_blank"
+              rel="noreferrer"
+              className="grid h-12 flex-1 place-items-center rounded-xl border border-[#d8dfda] font-bold"
+            >
               원본 다운로드
-            </button>
+            </a>
             <button onClick={() => onSave(draft)} className="h-12 flex-1 rounded-xl bg-[#183d28] font-bold text-white">
               수정 내용 저장
             </button>
