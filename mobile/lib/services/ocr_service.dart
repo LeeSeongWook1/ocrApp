@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tesseract_ocr/ocr_engine_config.dart';
 import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:uuid/uuid.dart';
@@ -6,6 +11,29 @@ import '../models/receipt.dart';
 
 class OcrService {
   static Future<ReceiptRecord> recognize(String imagePath) async {
+    final aiEndpoint = const String.fromEnvironment('AI_OCR_URL');
+    if (aiEndpoint.isNotEmpty) {
+      try {
+        final session = Supabase.instance.client.auth.currentSession;
+        if (session != null) {
+          final response = await http
+              .post(
+                Uri.parse(aiEndpoint),
+                headers: {
+                  'authorization': 'Bearer ${session.accessToken}',
+                  'content-type': _mimeType(imagePath),
+                },
+                body: await File(imagePath).readAsBytes(),
+              )
+              .timeout(const Duration(seconds: 45));
+          if (response.statusCode == 200) {
+            return _fromAi(imagePath, jsonDecode(response.body) as Map<String, dynamic>);
+          }
+        }
+      } catch (_) {
+        // 네트워크 또는 AI 실패 시 아래의 기기 내 OCR로 자동 전환합니다.
+      }
+    }
     final text = await TesseractOcr.extractText(
       imagePath,
       config: const OCRConfig(
@@ -18,6 +46,29 @@ class OcrService {
       ),
     );
     return parse(imagePath, text);
+  }
+
+  static ReceiptRecord _fromAi(String imagePath, Map<String, dynamic> json) {
+    final paidAtText = json['paidAt']?.toString() ?? '';
+    return ReceiptRecord(
+      id: const Uuid().v4(),
+      merchantName: json['merchantName']?.toString().trim().isNotEmpty == true
+          ? json['merchantName'].toString().trim()
+          : '상호명 확인 필요',
+      businessNumber: json['businessNumber']?.toString() ?? '',
+      address: json['address']?.toString() ?? '',
+      paidAt: DateTime.tryParse(paidAtText) ?? DateTime.now(),
+      total: (json['total'] as num?)?.round() ?? 0,
+      imagePath: imagePath,
+      rawOcrText: json['rawText']?.toString() ?? '',
+    );
+  }
+
+  static String _mimeType(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
   }
 
   static ReceiptRecord parse(String imagePath, String text) {

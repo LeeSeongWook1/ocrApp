@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "receipt-flow-ocr",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-28",
+  "ai": {
+    "binding": "AI"
+  },
+  "vars": {
+    "SUPABASE_URL": "https://gazvukskaasouyppuksg.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_tbfDfeNiqSXxCBN7eg6yIA_3OOzsJUy"
+  }
+}

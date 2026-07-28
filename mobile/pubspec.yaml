@@ -45,6 +45,7 @@ dependencies:
   intl: ^0.20.3
   uuid: ^4.6.0
   image: ^4.3.0
+  http: ^1.5.0
   tesseract_ocr:
     path: packages/tesseract_ocr
 

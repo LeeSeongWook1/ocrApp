@@ -1,0 +1,13 @@
+{
+  "name": "receipt-flow-ocr-worker",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260728.1",
+    "typescript": "^5.9.2",
+    "wrangler": "^4.114.0"
+  }
+}
