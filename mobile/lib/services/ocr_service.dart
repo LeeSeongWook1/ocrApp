@@ -1,0 +1,105 @@
+import 'package:flutter_tesseract_ocr/flutter_tesseract_ocr.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/receipt.dart';
+
+class OcrService {
+  static Future<ReceiptRecord> recognize(String imagePath) async {
+    final text = await FlutterTesseractOcr.extractText(
+      imagePath,
+      language: 'kor+eng',
+      args: const {'psm': '4', 'preserve_interword_spaces': '1'},
+    );
+    return parse(imagePath, text);
+  }
+
+  static ReceiptRecord parse(String imagePath, String text) {
+    final lines = text
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.length > 1)
+        .toList();
+    final businessPattern = RegExp(
+      r'\b(\d{3})\s*[- ]?\s*(\d{2})\s*[- ]?\s*(\d{5})\b',
+    );
+    final datePattern = RegExp(
+      r'(20\d{2})[.\-/년 ]+(\d{1,2})[.\-/월 ]+(\d{1,2})',
+    );
+    final amountPattern = RegExp(
+      r'(?<!\d)(\d{1,3}(?:,\d{3})+|\d{4,})(?:\s*원)?',
+    );
+
+    String businessNumber = '';
+    DateTime paidAt = DateTime.now();
+    var total = 0;
+
+    final businessMatch = businessPattern.firstMatch(text);
+    if (businessMatch != null) {
+      businessNumber =
+          '${businessMatch.group(1)}-${businessMatch.group(2)}-${businessMatch.group(3)}';
+    }
+
+    final dateMatch = datePattern.firstMatch(text);
+    if (dateMatch != null) {
+      paidAt =
+          DateTime.tryParse(
+            '${dateMatch.group(1)}-${dateMatch.group(2)!.padLeft(2, '0')}-${dateMatch.group(3)!.padLeft(2, '0')}',
+          ) ??
+          paidAt;
+    }
+
+    for (final line in lines.reversed) {
+      if (line.contains('합계') ||
+          line.contains('결제') ||
+          line.contains('금액') ||
+          line.contains('TOTAL')) {
+        final matches = amountPattern.allMatches(line).toList();
+        if (matches.isNotEmpty) {
+          total =
+              int.tryParse(matches.last.group(1)!.replaceAll(',', '')) ?? total;
+          if (total > 0) break;
+        }
+      }
+    }
+    if (total == 0) {
+      final amounts = amountPattern
+          .allMatches(text)
+          .map(
+            (match) => int.tryParse(match.group(1)!.replaceAll(',', '')) ?? 0,
+          )
+          .where((value) => value < 100000000)
+          .toList();
+      if (amounts.isNotEmpty) total = amounts.reduce((a, b) => a > b ? a : b);
+    }
+
+    final merchant = lines
+        .where(
+          (line) =>
+              !businessPattern.hasMatch(line) &&
+              !datePattern.hasMatch(line) &&
+              !line.contains('영수증'),
+        )
+        .firstOrNull;
+
+    final address = lines
+        .where(
+          (line) =>
+              line.contains('시 ') ||
+              line.contains('구 ') ||
+              line.contains('로 ') ||
+              line.contains('길 '),
+        )
+        .firstOrNull;
+
+    return ReceiptRecord(
+      id: const Uuid().v4(),
+      merchantName: merchant ?? '상호명 확인 필요',
+      businessNumber: businessNumber,
+      address: address ?? '',
+      paidAt: paidAt,
+      total: total,
+      imagePath: imagePath,
+      rawOcrText: text,
+    );
+  }
+}
