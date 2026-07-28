@@ -97,7 +97,6 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
-  const [organizationName, setOrganizationName] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("전체 상태");
   const [view, setView] = useState("영수증 내역");
@@ -155,9 +154,19 @@ export default function Home() {
       : membership?.organizations;
 
     if (!organizationData) {
-      setOrganization(null);
-      setReceipts([]);
-      setWorkspaceReady(true);
+      const defaultName =
+        currentUser.user_metadata.full_name
+          ? `${currentUser.user_metadata.full_name}의 영수증`
+          : "내 영수증";
+      const { error } = await supabase.rpc("create_organization", {
+        organization_name: defaultName,
+      });
+      if (error) {
+        setAuthError(error.message);
+        setWorkspaceReady(true);
+        return;
+      }
+      await loadWorkspace(currentUser);
       return;
     }
 
@@ -183,19 +192,6 @@ export default function Home() {
     );
     setWorkspaceReady(true);
   }
-
-  const createOrganization = async () => {
-    if (!supabase || !user || !organizationName.trim()) return;
-    setAuthError("");
-    const { error } = await supabase.rpc("create_organization", {
-      organization_name: organizationName.trim(),
-    });
-    if (error) {
-      setAuthError(error.message);
-      return;
-    }
-    await loadWorkspace(user);
-  };
 
   const signIn = async () => {
     if (!supabase) {
@@ -268,12 +264,10 @@ export default function Home() {
     return (
       <main className="grid min-h-screen place-items-center bg-[#f5f6f8] p-6">
         <section className="w-full max-w-md rounded-3xl border border-[#e0e5e2] bg-white p-8">
-          <Building2 className="text-[#407358]" />
-          <h1 className="mt-5 text-2xl font-extrabold">회사 만들기</h1>
-          <p className="mt-2 text-sm text-[#6b756e]">영수증을 함께 관리할 회사 또는 팀 이름을 입력하세요.</p>
-          <input value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} placeholder="예: 성욱컴퍼니" className="mt-6 h-12 w-full rounded-xl border border-[#dce2de] px-4 outline-none focus:border-[#43805d]" />
-          <button onClick={createOrganization} className="mt-3 h-12 w-full rounded-xl bg-[#183d28] font-bold text-white">회사 만들고 시작</button>
+          <Building2 className="text-red-600" />
+          <h1 className="mt-5 text-xl font-extrabold">영수증 공간을 준비하지 못했습니다</h1>
           {authError && <p className="mt-3 text-sm text-red-600">{authError}</p>}
+          <button onClick={() => loadWorkspace(user)} className="mt-5 h-11 w-full rounded-xl bg-[#183d28] font-bold text-white">다시 시도</button>
         </section>
       </main>
     );
