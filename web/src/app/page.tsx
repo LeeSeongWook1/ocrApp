@@ -36,7 +36,7 @@ type Receipt = {
   image: string;
 };
 
-const receipts: Receipt[] = [
+const initialReceipts: Receipt[] = [
   {
     id: "RCP-20260728-0042",
     merchant: "오후식당 판교점",
@@ -95,6 +95,11 @@ export default function Home() {
   const [authError, setAuthError] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("전체 상태");
+  const [view, setView] = useState("영수증 내역");
+  const [receipts, setReceipts] = useState(initialReceipts);
+  const [fromDate, setFromDate] = useState("2026-07-01");
+  const [toDate, setToDate] = useState("2026-07-28");
+  const [exports, setExports] = useState<{ format: string; count: number; at: string }[]>([]);
   const [selected, setSelected] = useState<Receipt | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
   const supabase = useMemo(() => createClient(), []);
@@ -137,11 +142,13 @@ export default function Home() {
       receipts.filter(
         (receipt) =>
           (status === "전체 상태" || receipt.status === status) &&
+          receipt.paidAt.slice(0, 10) >= fromDate &&
+          receipt.paidAt.slice(0, 10) <= toDate &&
           `${receipt.merchant} ${receipt.businessNumber} ${receipt.owner}`
             .toLowerCase()
             .includes(query.toLowerCase()),
       ),
-    [query, status],
+    [query, status, receipts, fromDate, toDate],
   );
 
   if (supabase && !authReady) {
@@ -176,16 +183,58 @@ export default function Home() {
     );
   }
 
-  const exportJson = () => {
-    const data = JSON.stringify(filtered, null, 2);
+  const download = (data: BlobPart, type: string, extension: string) => {
     const url = URL.createObjectURL(
-      new Blob([data], { type: "application/json;charset=utf-8" }),
+      new Blob([data], { type }),
     );
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "receipts.json";
+    anchor.download = `receipts-${fromDate}-${toDate}.${extension}`;
     anchor.click();
     URL.revokeObjectURL(url);
+    setExports((items) => [
+      { format: extension.toUpperCase(), count: filtered.length, at: new Date().toLocaleString("ko-KR") },
+      ...items,
+    ]);
+  };
+
+  const exportJson = () => {
+    download(
+      JSON.stringify(filtered, null, 2),
+      "application/json;charset=utf-8",
+      "json",
+    );
+  };
+
+  const exportCsv = () => {
+    const header = ["ID", "상호명", "사업자번호", "결제일시", "등록자", "금액", "분류", "상태"];
+    const escape = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const rows = filtered.map((r) =>
+      [r.id, r.merchant, r.businessNumber, r.paidAt, r.owner, r.amount, r.category, r.status]
+        .map(escape)
+        .join(","),
+    );
+    download(`\uFEFF${[header.map(escape).join(","), ...rows].join("\r\n")}`, "text/csv;charset=utf-8", "csv");
+  };
+
+  const exportExcel = async () => {
+    const ExcelJS = await import("exceljs");
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("영수증");
+    sheet.columns = [
+      { header: "ID", key: "id", width: 24 },
+      { header: "상호명", key: "merchant", width: 24 },
+      { header: "사업자번호", key: "businessNumber", width: 16 },
+      { header: "결제일시", key: "paidAt", width: 20 },
+      { header: "등록자", key: "owner", width: 14 },
+      { header: "금액", key: "amount", width: 14 },
+      { header: "분류", key: "category", width: 12 },
+      { header: "상태", key: "status", width: 12 },
+    ];
+    sheet.addRows(filtered);
+    sheet.getRow(1).font = { bold: true };
+    const buffer = await workbook.xlsx.writeBuffer();
+    download(buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx");
   };
 
   return (
@@ -205,15 +254,15 @@ export default function Home() {
           </div>
         </div>
         <nav className="space-y-1 p-4 text-sm">
-          <NavItem icon={<LayoutDashboard size={18} />} label="대시보드" />
-          <NavItem icon={<ReceiptText size={18} />} label="영수증 내역" active />
-          <NavItem icon={<FileSpreadsheet size={18} />} label="내보내기 기록" />
+          <NavItem icon={<LayoutDashboard size={18} />} label="대시보드" active={view === "대시보드"} onClick={setView} />
+          <NavItem icon={<ReceiptText size={18} />} label="영수증 내역" active={view === "영수증 내역"} onClick={setView} />
+          <NavItem icon={<FileSpreadsheet size={18} />} label="내보내기 기록" active={view === "내보내기 기록"} onClick={setView} />
           <p className="px-3 pb-2 pt-7 text-[11px] font-semibold tracking-[.14em] text-white/40">
             ORGANIZATION
           </p>
-          <NavItem icon={<Users size={18} />} label="구성원 관리" />
-          <NavItem icon={<ShieldCheck size={18} />} label="권한 및 감사 기록" />
-          <NavItem icon={<Settings size={18} />} label="설정" />
+          <NavItem icon={<Users size={18} />} label="구성원 관리" active={view === "구성원 관리"} onClick={setView} />
+          <NavItem icon={<ShieldCheck size={18} />} label="권한 및 감사 기록" active={view === "권한 및 감사 기록"} onClick={setView} />
+          <NavItem icon={<Settings size={18} />} label="설정" active={view === "설정"} onClick={setView} />
         </nav>
         <div className="absolute bottom-0 left-0 right-0 border-t border-white/10 p-4">
           <div className="flex items-center gap-3 rounded-xl bg-white/7 p-3">
@@ -248,7 +297,7 @@ export default function Home() {
               <Menu size={22} />
             </button>
             <div>
-              <h1 className="text-lg font-bold md:text-xl">영수증 내역</h1>
+              <h1 className="text-lg font-bold md:text-xl">{view}</h1>
               <p className="hidden text-xs text-[#6b756e] sm:block">
                 회사에서 등록한 모든 영수증을 확인하고 관리하세요
               </p>
@@ -262,13 +311,24 @@ export default function Home() {
         </header>
 
         <main className="mx-auto max-w-[1500px] p-5 md:p-8">
+          {view === "대시보드" && (
+            <section className="mb-6 rounded-2xl border border-[#e0e5e2] bg-white p-6">
+              <h2 className="text-xl font-extrabold">지출 현황</h2>
+              <p className="mt-2 text-sm text-[#6b756e]">현재 필터 기간의 영수증 집계입니다.</p>
+            </section>
+          )}
           <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="이번 달 영수증" value="128건" hint="+18% 지난달 대비" />
-            <StatCard label="이번 달 총 지출" value="4,286,500원" hint="평균 33,488원" />
-            <StatCard label="검토 필요" value="7건" hint="OCR 확인이 필요합니다" alert />
-            <StatCard label="등록 구성원" value="12명" hint="이번 달 9명 활동" />
+            <StatCard label="영수증" value={`${filtered.length}건`} hint={`${fromDate}부터 ${toDate}까지`} />
+            <StatCard label="총 지출" value={`${money.format(filtered.reduce((sum, r) => sum + r.amount, 0))}원`} hint={filtered.length ? `평균 ${money.format(Math.round(filtered.reduce((sum, r) => sum + r.amount, 0) / filtered.length))}원` : "집계 없음"} />
+            <StatCard label="검토 필요" value={`${filtered.filter((r) => r.status === "검토 필요").length}건`} hint="OCR 확인이 필요합니다" alert />
+            <StatCard label="등록 구성원" value={`${new Set(filtered.map((r) => r.owner)).size}명`} hint="현재 목록 기준" />
           </section>
 
+          {view === "내보내기 기록" ? (
+            <ExportHistory items={exports} />
+          ) : view !== "영수증 내역" && view !== "대시보드" ? (
+            <EmptyFeature title={view} />
+          ) : (
           <section className="overflow-hidden rounded-2xl border border-[#e0e5e2] bg-white shadow-[0_1px_3px_rgba(20,45,30,.04)]">
             <div className="border-b border-[#e6eae7] p-5">
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -285,10 +345,12 @@ export default function Home() {
                       className="h-11 w-full rounded-xl border border-[#dce2de] bg-[#fafbfa] pl-10 pr-3 text-sm outline-none transition focus:border-[#43805d] focus:ring-3 focus:ring-[#43805d]/10"
                     />
                   </label>
-                  <button className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[#dce2de] px-4 text-sm font-semibold">
+                  <label className="flex h-11 items-center gap-2 rounded-xl border border-[#dce2de] px-3 text-sm font-semibold">
                     <CalendarDays size={17} />
-                    2026.07.01 — 2026.07.28
-                  </button>
+                    <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-32 outline-none" />
+                    <span>—</span>
+                    <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-32 outline-none" />
+                  </label>
                   <select
                     value={status}
                     onChange={(event) => setStatus(event.target.value)}
@@ -311,9 +373,12 @@ export default function Home() {
                     <ArrowDownToLine size={17} />
                     JSON
                   </button>
-                  <button className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[#183d28] px-4 text-sm font-semibold text-white xl:flex-none">
+                  <button onClick={exportCsv} className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-[#cfd8d2] px-4 text-sm font-semibold xl:flex-none">
+                    CSV
+                  </button>
+                  <button onClick={exportExcel} className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[#183d28] px-4 text-sm font-semibold text-white xl:flex-none">
                     <FileSpreadsheet size={17} />
-                    내보내기
+                    Excel
                   </button>
                 </div>
               </div>
@@ -396,11 +461,19 @@ export default function Home() {
               <span>데모 데이터 · Supabase 연결 전</span>
             </div>
           </section>
+          )}
         </main>
       </div>
 
       {selected && (
-        <ReceiptDrawer receipt={selected} onClose={() => setSelected(null)} />
+        <ReceiptDrawer
+          receipt={selected}
+          onClose={() => setSelected(null)}
+          onSave={(updated) => {
+            setReceipts((items) => items.map((item) => item.id === updated.id ? updated : item));
+            setSelected(null);
+          }}
+        />
       )}
       {mobileNav && (
         <button
@@ -417,13 +490,16 @@ function NavItem({
   icon,
   label,
   active,
+  onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   active?: boolean;
+  onClick: (label: string) => void;
 }) {
   return (
     <button
+      onClick={() => onClick(label)}
       className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
         active ? "bg-[#d9f99d] font-bold text-[#173522]" : "text-white/70 hover:bg-white/8"
       }`}
@@ -473,10 +549,16 @@ function Status({ status }: { status: Receipt["status"] }) {
 function ReceiptDrawer({
   receipt,
   onClose,
+  onSave,
 }: {
   receipt: Receipt;
   onClose: () => void;
+  onSave: (receipt: Receipt) => void;
 }) {
+  const [draft, setDraft] = useState(receipt);
+  const field = (key: keyof Receipt, value: string | number) =>
+    setDraft((current) => ({ ...current, [key]: value }));
+
   return (
     <>
       <button
@@ -504,12 +586,19 @@ function ReceiptDrawer({
             />
           </div>
           <div className="grid grid-cols-2 gap-4">
-            <Detail label="결제일시" value={receipt.paidAt} />
-            <Detail label="합계금액" value={`${money.format(receipt.amount)}원`} />
-            <Detail label="사업자등록번호" value={receipt.businessNumber} />
-            <Detail label="등록자" value={receipt.owner} />
-            <Detail label="비용 분류" value={receipt.category} />
-            <Detail label="검토 상태" value={receipt.status} />
+            <EditField label="상호명" value={draft.merchant} onChange={(v) => field("merchant", v)} />
+            <EditField label="결제일시" value={draft.paidAt} onChange={(v) => field("paidAt", v)} />
+            <EditField label="합계금액" type="number" value={draft.amount} onChange={(v) => field("amount", Number(v))} />
+            <EditField label="사업자등록번호" value={draft.businessNumber} onChange={(v) => field("businessNumber", v)} />
+            <EditField label="등록자" value={draft.owner} onChange={(v) => field("owner", v)} />
+            <EditField label="비용 분류" value={draft.category} onChange={(v) => field("category", v)} />
+            <label className="rounded-xl border border-[#e3e8e5] p-4">
+              <span className="text-[11px] font-semibold text-[#7d8881]">검토 상태</span>
+              <select value={draft.status} onChange={(e) => field("status", e.target.value)} className="mt-1.5 block w-full bg-white text-sm font-bold outline-none">
+                <option>확인 완료</option>
+                <option>검토 필요</option>
+              </select>
+            </label>
           </div>
           <div className="rounded-xl border border-[#dde4df] bg-[#fafcfa] p-4 text-sm text-[#56635a]">
             <div className="flex items-center gap-2 font-bold text-[#253a2c]">
@@ -524,8 +613,8 @@ function ReceiptDrawer({
             <button className="h-12 flex-1 rounded-xl border border-[#d8dfda] font-bold">
               원본 다운로드
             </button>
-            <button className="h-12 flex-1 rounded-xl bg-[#183d28] font-bold text-white">
-              내용 수정
+            <button onClick={() => onSave(draft)} className="h-12 flex-1 rounded-xl bg-[#183d28] font-bold text-white">
+              수정 내용 저장
             </button>
           </div>
         </div>
@@ -534,11 +623,48 @@ function ReceiptDrawer({
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function EditField({
+  label,
+  value,
+  onChange,
+  type = "text",
+}: {
+  label: string;
+  value: string | number;
+  onChange: (value: string) => void;
+  type?: string;
+}) {
   return (
-    <div className="rounded-xl border border-[#e3e8e5] p-4">
-      <p className="text-[11px] font-semibold text-[#7d8881]">{label}</p>
-      <p className="mt-1.5 text-sm font-bold">{value}</p>
-    </div>
+    <label className="rounded-xl border border-[#e3e8e5] p-4">
+      <span className="text-[11px] font-semibold text-[#7d8881]">{label}</span>
+      <input type={type} value={value} onChange={(e) => onChange(e.target.value)} className="mt-1.5 block w-full bg-transparent text-sm font-bold outline-none" />
+    </label>
+  );
+}
+
+function ExportHistory({ items }: { items: { format: string; count: number; at: string }[] }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-[#e0e5e2] bg-white">
+      <div className="border-b border-[#e6eae7] p-5">
+        <h2 className="font-bold">내보내기 기록</h2>
+        <p className="mt-1 text-xs text-[#6b756e]">현재 브라우저 세션에서 내려받은 파일입니다.</p>
+      </div>
+      {items.length ? items.map((item, index) => (
+        <div key={`${item.at}-${index}`} className="flex items-center justify-between border-b border-[#edf0ee] px-5 py-4 last:border-0">
+          <span className="font-bold">{item.format}</span>
+          <span className="text-sm">{item.count}건</span>
+          <span className="text-xs text-[#6b756e]">{item.at}</span>
+        </div>
+      )) : <p className="p-12 text-center text-sm text-[#7a847d]">아직 내보낸 파일이 없습니다.</p>}
+    </section>
+  );
+}
+
+function EmptyFeature({ title }: { title: string }) {
+  return (
+    <section className="rounded-2xl border border-[#e0e5e2] bg-white p-12 text-center">
+      <h2 className="text-lg font-bold">{title}</h2>
+      <p className="mt-2 text-sm text-[#6b756e]">회사 계정·권한 데이터 연결 단계에서 활성화됩니다.</p>
+    </section>
   );
 }
