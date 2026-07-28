@@ -71,6 +71,31 @@ class OcrService {
     return 'image/jpeg';
   }
 
+  static Future<Map<String, dynamic>> verifyBusinessNumber(
+    String businessNumber,
+  ) async {
+    final aiEndpoint = const String.fromEnvironment('AI_OCR_URL');
+    final session = Supabase.instance.client.auth.currentSession;
+    if (aiEndpoint.isEmpty || session == null) {
+      throw StateError('로그인 후 사업자번호를 확인할 수 있습니다.');
+    }
+    final base = Uri.parse(aiEndpoint);
+    final response = await http
+        .post(
+          base.replace(path: '/verify-business'),
+          headers: {
+            'authorization': 'Bearer ${session.accessToken}',
+            'content-type': 'application/json',
+          },
+          body: jsonEncode({'businessNumber': businessNumber}),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode != 200) {
+      throw StateError('국세청 확인에 실패했습니다 (${response.statusCode}).');
+    }
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   static ReceiptRecord parse(String imagePath, String text) {
     final lines = text
         .split(RegExp(r'\r?\n'))

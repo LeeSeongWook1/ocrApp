@@ -665,15 +665,51 @@ class _ReceiptConfirmScreenState extends State<ReceiptConfirmScreen> {
   late final TextEditingController _total;
   late DateTime _paidAt;
   bool _saving = false;
+  bool _verifyingBusiness = false;
+  Map<String, dynamic>? _businessVerification;
 
   @override
   void initState() {
     super.initState();
     _merchant = TextEditingController(text: widget.receipt.merchantName);
     _business = TextEditingController(text: widget.receipt.businessNumber);
+    _business.addListener(_clearBusinessVerification);
     _address = TextEditingController(text: widget.receipt.address);
     _total = TextEditingController(text: widget.receipt.total.toString());
     _paidAt = widget.receipt.paidAt;
+  }
+
+  void _clearBusinessVerification() {
+    if (_businessVerification != null && mounted) {
+      setState(() => _businessVerification = null);
+    }
+  }
+
+  Future<void> _verifyBusiness() async {
+    FocusScope.of(context).unfocus();
+    setState(() => _verifyingBusiness = true);
+    try {
+      final result = await OcrService.verifyBusinessNumber(_business.text);
+      if (!mounted) return;
+      setState(() => _businessVerification = result);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _verifyingBusiness = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _business.removeListener(_clearBusinessVerification);
+    _merchant.dispose();
+    _business.dispose();
+    _address.dispose();
+    _total.dispose();
+    super.dispose();
   }
 
   Future<void> _save() async {
@@ -762,6 +798,24 @@ class _ReceiptConfirmScreenState extends State<ReceiptConfirmScreen> {
             const SizedBox(height: 22),
             _Field(label: '상호명', controller: _merchant),
             _Field(label: '사업자등록번호', controller: _business),
+            Row(
+              children: [
+                Expanded(child: _BusinessVerificationBadge(result: _businessVerification)),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: _verifyingBusiness ? null : _verifyBusiness,
+                  icon: _verifyingBusiness
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.verified_outlined, size: 18),
+                  label: Text(_businessVerification == null ? '사업자번호 확인' : '재확인'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 17),
             _Field(label: '주소', controller: _address, lines: 2),
             _Field(
               label: '결제금액',
@@ -884,6 +938,50 @@ class _Notice extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _BusinessVerificationBadge extends StatelessWidget {
+  const _BusinessVerificationBadge({required this.result});
+  final Map<String, dynamic>? result;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = result;
+    if (value == null) {
+      return const Text(
+        '번호 확인 전 · 수정 후 다시 확인할 수 있습니다',
+        style: TextStyle(fontSize: 11, color: Colors.black45),
+      );
+    }
+    final checked = value['checked'] == true;
+    final registered = value['registered'] == true;
+    final status = value['status']?.toString() ?? '';
+    final valid = checked && registered;
+    return Row(
+      children: [
+        Icon(
+          valid ? Icons.verified : Icons.warning_amber_rounded,
+          size: 18,
+          color: valid ? Colors.green : Colors.orange,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            valid
+                ? '국세청 등록번호 확인 · ${status.isEmpty ? '상태 확인됨' : status}'
+                : checked
+                ? '국세청에 등록 상태를 확인할 수 없습니다'
+                : '사업자번호 형식이 올바르지 않습니다',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: valid ? Colors.green.shade700 : Colors.orange.shade800,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class HistoryScreen extends StatefulWidget {

@@ -3,6 +3,7 @@ interface Env {
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   GROQ_API_KEY?: string;
+  NTS_SERVICE_KEY?: string;
 }
 
 const prompt = `이 이미지는 한국에서 발행된 영수증이다.
@@ -83,6 +84,53 @@ function normalizeReceipt(result: Record<string, unknown>): Record<string, unkno
   };
 }
 
+async function verifyBusinessNumber(
+  serviceKey: string,
+  businessNumber: unknown,
+): Promise<Record<string, unknown>> {
+  const number = digits(businessNumber);
+  if (!hasValidBusinessChecksum(number)) {
+    return { checked: false, reason: "invalid_checksum" };
+  }
+
+  const url = new URL(
+    "https://api.odcloud.kr/api/nts-businessman/v1/status",
+  );
+  url.searchParams.set("serviceKey", serviceKey.trim());
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ b_no: [number] }),
+  });
+  if (!response.ok) {
+    throw new Error(`NTS ${response.status}: ${await response.text()}`);
+  }
+  const body = (await response.json()) as {
+    data?: {
+      b_no?: string;
+      b_stt?: string;
+      b_stt_cd?: string;
+      tax_type?: string;
+      tax_type_cd?: string;
+      end_dt?: string;
+    }[];
+  };
+  const status = body.data?.[0];
+  return {
+    checked: true,
+    registered: Boolean(status?.b_stt_cd),
+    status: status?.b_stt ?? "",
+    statusCode: status?.b_stt_cd ?? "",
+    taxType: status?.tax_type ?? "",
+    taxTypeCode: status?.tax_type_cd ?? "",
+    closedAt: status?.end_dt ?? "",
+    checkedAt: new Date().toISOString(),
+  };
+}
+
 async function runGroq(
   apiKey: string,
   image: string,
@@ -141,6 +189,20 @@ export default {
     });
     if (!authResponse.ok) {
       return Response.json({ error: "Invalid session" }, { status: 401 });
+    }
+
+    const requestUrl = new URL(request.url);
+    if (requestUrl.pathname === "/verify-business") {
+      if (!env.NTS_SERVICE_KEY) {
+        return Response.json({ error: "NTS service is not configured" }, { status: 503 });
+      }
+      const body = (await request.json()) as { businessNumber?: string };
+      return Response.json(
+        await verifyBusinessNumber(
+          env.NTS_SERVICE_KEY,
+          body.businessNumber ?? "",
+        ),
+      );
     }
 
     const contentType = request.headers.get("content-type") ?? "image/jpeg";
