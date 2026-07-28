@@ -16,10 +16,13 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  LogIn,
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 
 type Receipt = {
   id: string;
@@ -87,10 +90,47 @@ const receipts: Receipt[] = [
 const money = new Intl.NumberFormat("ko-KR");
 
 export default function Home() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("전체 상태");
   const [selected, setSelected] = useState<Receipt | null>(null);
   const [mobileNav, setMobileNav] = useState(false);
+  const supabase = useMemo(() => createClient(), []);
+
+  useEffect(() => {
+    if (!supabase) {
+      return;
+    }
+
+    supabase.auth.getUser().then(({ data }) => {
+      setUser(data.user);
+      setAuthReady(true);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      setAuthReady(true);
+    });
+
+    return () => subscription.unsubscribe();
+  }, [supabase]);
+
+  const signIn = async () => {
+    if (!supabase) {
+      setAuthError("Supabase 환경 변수가 설정되지 않았습니다.");
+      return;
+    }
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) setAuthError(error.message);
+  };
 
   const filtered = useMemo(
     () =>
@@ -103,6 +143,38 @@ export default function Home() {
       ),
     [query, status],
   );
+
+  if (supabase && !authReady) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[#f5f6f8] text-sm text-[#68736b]">
+        로그인 상태를 확인하고 있습니다…
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#f5f6f8] p-6">
+        <section className="w-full max-w-md rounded-3xl border border-[#e0e5e2] bg-white p-8 shadow-xl shadow-[#183d28]/5">
+          <div className="grid size-12 place-items-center rounded-2xl bg-[#d9f99d] text-[#163623]">
+            <ReceiptText size={25} strokeWidth={2.3} />
+          </div>
+          <h1 className="mt-6 text-2xl font-extrabold tracking-tight">ReceiptFlow</h1>
+          <p className="mt-2 text-sm leading-6 text-[#6b756e]">
+            회사 영수증을 안전하게 확인하고 내보내세요.
+          </p>
+          <button
+            onClick={signIn}
+            className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#183d28] font-bold text-white"
+          >
+            <LogIn size={18} />
+            Google 계정으로 로그인
+          </button>
+          {authError && <p className="mt-3 text-sm text-red-600">{authError}</p>}
+        </section>
+      </main>
+    );
+  }
 
   const exportJson = () => {
     const data = JSON.stringify(filtered, null, 2);
@@ -149,10 +221,18 @@ export default function Home() {
               이
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">이성욱</p>
-              <p className="truncate text-xs text-white/50">관리자</p>
+              <p className="truncate text-sm font-semibold">
+                {user.user_metadata.full_name ?? user.email}
+              </p>
+              <p className="truncate text-xs text-white/50">{user.email}</p>
             </div>
-            <LogOut size={17} className="text-white/50" />
+            <button
+              onClick={() => supabase?.auth.signOut()}
+              aria-label="로그아웃"
+              className="rounded-lg p-1 text-white/50 hover:bg-white/10 hover:text-white"
+            >
+              <LogOut size={17} />
+            </button>
           </div>
         </div>
       </aside>
