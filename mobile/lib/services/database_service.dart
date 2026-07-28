@@ -67,4 +67,17 @@ class DatabaseService {
     );
     return maps.map(ReceiptRecord.fromMap).toList();
   }
+
+  Future<void> markSynced(String id) async {
+    final db = await database;
+    await db.update(
+      'receipts',
+      {
+        'sync_status': 'synced',
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
 }

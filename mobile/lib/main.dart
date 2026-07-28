@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'models/receipt.dart';
 import 'services/database_service.dart';
 import 'services/export_service.dart';
 import 'services/ocr_service.dart';
+import 'services/sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +24,12 @@ Future<void> main() async {
       statusBarIconBrightness: Brightness.dark,
     ),
   );
+  if (SyncService.configured) {
+    await Supabase.initialize(
+      url: const String.fromEnvironment('SUPABASE_URL'),
+      publishableKey: const String.fromEnvironment('SUPABASE_ANON_KEY'),
+    );
+  }
   runApp(const ReceiptFlowApp());
 }
 
@@ -80,16 +88,57 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _receiptCount = 0;
+  bool _syncing = false;
+  String _syncLabel = '클라우드 연결';
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    if (SyncService.configured) {
+      Supabase.instance.client.auth.onAuthStateChange.listen((event) {
+        if (event.session != null) _sync();
+      });
+      if (Supabase.instance.client.auth.currentUser != null) _sync();
+    }
   }
 
   Future<void> _refresh() async {
     final records = await DatabaseService.instance.list();
     if (mounted) setState(() => _receiptCount = records.length);
+  }
+
+  Future<void> _sync() async {
+    if (_syncing) return;
+    setState(() {
+      _syncing = true;
+      _syncLabel = '동기화 중';
+    });
+    try {
+      final result = await SyncService.syncPending();
+      if (!mounted) return;
+      setState(() => _syncLabel = result.remaining == 0 ? '동기화 완료' : '${result.remaining}건 대기');
+      await _refresh();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _syncLabel = '동기화 확인 필요');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _openSync() async {
+    final client = SyncService.client;
+    if (client == null) {
+      _showSyncInfo(context, message: '이 APK에는 Supabase 설정이 포함되지 않았습니다.');
+      return;
+    }
+    if (client.auth.currentUser == null) {
+      await SyncService.signInWithGoogle();
+      return;
+    }
+    await _sync();
   }
 
   Future<void> _openCamera() async {
@@ -145,8 +194,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   IconButton(
-                    onPressed: () => _showSyncInfo(context),
-                    icon: const Icon(Icons.cloud_done_outlined),
+                    tooltip: _syncLabel,
+                    onPressed: _syncing ? null : _openSync,
+                    icon: Icon(_syncing ? Icons.cloud_sync : Icons.cloud_done_outlined),
                   ),
                 ],
               ),
@@ -633,8 +683,14 @@ class _ReceiptConfirmScreenState extends State<ReceiptConfirmScreen> {
       ..businessNumber = _business.text.trim()
       ..address = _address.text.trim()
       ..total = int.tryParse(_total.text.replaceAll(',', '')) ?? 0
-      ..paidAt = _paidAt;
+      ..paidAt = _paidAt
+      ..syncStatus = 'local';
     await DatabaseService.instance.save(widget.receipt);
+    try {
+      await SyncService.syncPending();
+    } catch (_) {
+      // 로컬 저장은 항상 성공시키고 동기화는 홈에서 다시 시도합니다.
+    }
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     ScaffoldMessenger.of(
@@ -1100,14 +1156,12 @@ class _EmptyHistory extends StatelessWidget {
   );
 }
 
-void _showSyncInfo(BuildContext context) {
+void _showSyncInfo(BuildContext context, {required String message}) {
   showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('클라우드 연결 대기'),
-      content: const Text(
-        '현재는 휴대폰 내부에 안전하게 저장됩니다. Supabase 계정을 연결하면 회사 웹앱과 자동 동기화됩니다.',
-      ),
+      content: Text(message),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
