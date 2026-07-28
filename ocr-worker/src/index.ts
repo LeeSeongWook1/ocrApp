@@ -58,7 +58,7 @@ async function runGroq(
       ],
       response_format: { type: "json_object" },
       temperature: 0,
-      max_completion_tokens: 1800,
+      max_completion_tokens: 900,
       reasoning_effort: "none",
     }),
   });
