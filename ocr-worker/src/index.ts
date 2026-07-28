@@ -2,6 +2,7 @@ interface Env {
   AI: Ai;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
+  GROQ_API_KEY?: string;
 }
 
 const prompt = `이 이미지는 한국에서 발행된 영수증이다.
@@ -30,6 +31,43 @@ function encodeBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
   }
   return btoa(binary);
+}
+
+async function runGroq(
+  apiKey: string,
+  image: string,
+): Promise<Record<string, unknown>> {
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${apiKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "qwen/qwen3.6-27b",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: image } },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0,
+      max_completion_tokens: 1800,
+      reasoning_effort: "none",
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Groq ${response.status}: ${await response.text()}`);
+  }
+  const body = (await response.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const content = body.choices?.[0]?.message?.content ?? "";
+  return JSON.parse(content) as Record<string, unknown>;
 }
 
 export default {
@@ -63,9 +101,19 @@ export default {
     }
 
     const base64 = encodeBase64(bytes);
+    const image = `data:${contentType};base64,${base64}`;
+
+    if (env.GROQ_API_KEY) {
+      try {
+        return Response.json(await runGroq(env.GROQ_API_KEY, image));
+      } catch (error) {
+        console.error("Groq OCR failed; using Moondream fallback", error);
+      }
+    }
+
     const result = await env.AI.run("@cf/moondream/moondream3.1-9B-A2B", {
       task: "query",
-      image: `data:${contentType};base64,${base64}`,
+      image,
       question: prompt,
       reasoning: false,
       temperature: 0,
