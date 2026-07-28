@@ -1,14 +1,21 @@
-import 'package:flutter_tesseract_ocr/flutter_tesseract_ocr.dart';
+import 'package:tesseract_ocr/ocr_engine_config.dart';
+import 'package:tesseract_ocr/tesseract_ocr.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/receipt.dart';
 
 class OcrService {
   static Future<ReceiptRecord> recognize(String imagePath) async {
-    final text = await FlutterTesseractOcr.extractText(
+    final text = await TesseractOcr.extractText(
       imagePath,
-      language: 'kor+eng',
-      args: const {'psm': '4', 'preserve_interword_spaces': '1'},
+      config: const OCRConfig(
+        language: 'kor+eng',
+        engine: OCREngine.tesseract,
+        options: {
+          TesseractConfig.pageSegMode: PageSegmentationMode.singleColumn,
+          TesseractConfig.preserveInterwordSpaces: '1',
+        },
+      ),
     );
     return parse(imagePath, text);
   }

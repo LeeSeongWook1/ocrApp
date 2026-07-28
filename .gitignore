@@ -9,6 +9,7 @@ mobile/.dart_tool/
 mobile/build/
 mobile/.flutter-plugins*
 mobile/android/.gradle/
+mobile/android/build/
 mobile/android/local.properties
 
 # Editors and OS
