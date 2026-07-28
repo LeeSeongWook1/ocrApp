@@ -682,7 +682,7 @@ class _ReceiptConfirmScreenState extends State<ReceiptConfirmScreen> {
                   const SizedBox(height: 7),
                   Text(
                     _address.text.isEmpty
-                        ? '주소를 입력하면 업체 위치를 표시합니다'
+                        ? '위치를 찾지 못했습니다'
                         : _address.text,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
@@ -690,9 +690,11 @@ class _ReceiptConfirmScreenState extends State<ReceiptConfirmScreen> {
                       color: Color(0xFF496153),
                     ),
                   ),
-                  const Text(
-                    'OpenStreetMap 연동 예정',
-                    style: TextStyle(fontSize: 10, color: Colors.black38),
+                  Text(
+                    _address.text.isEmpty
+                        ? '위치 없이도 수정하거나 등록할 수 있습니다'
+                        : 'OpenStreetMap에서 확인한 위치',
+                    style: const TextStyle(fontSize: 10, color: Colors.black38),
                   ),
                 ],
               ),
