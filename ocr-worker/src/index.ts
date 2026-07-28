@@ -40,8 +40,10 @@ async function runGroq(
   const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
-      authorization: `Bearer ${apiKey}`,
+      authorization: `Bearer ${apiKey.trim()}`,
       "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": "ReceiptFlow-OCR/1.0",
     },
     body: JSON.stringify({
       model: "qwen/qwen3.6-27b",
